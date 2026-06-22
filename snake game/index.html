@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Snake Game - Speed Up</title>
+
+<style>
+  :root {
+    --accent: #00ff88;
+    --bg: #0a0a0a;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    font-family: Arial, sans-serif;
+    color: white;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-overscroll-behavior: none;
+    overscroll-behavior: none;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  h1 {
+    color: var(--accent);
+    font-size: clamp(16px, 4.5vw, 20px);
+    margin: 4px;
+    flex-shrink: 0;
+  }
+
+  .stage {
+    width: min(92vw, 92vh, 480px);
+    aspect-ratio: 1 / 1;
+    display: flex;
+    flex-shrink: 1;
+    min-height: 0;
+  }
+
+  canvas {
+    background: black;
+    border: 3px solid var(--accent);
+    border-radius: 8px;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    display: block;
+  }
+
+  .score {
+    margin: 2px;
+    font-size: clamp(14px, 4vw, 16px);
+    flex-shrink: 0;
+  }
+
+  .watermark {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 60px;
+    color: rgba(255,255,255,0.08);
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+  }
+
+  /* On-screen D-pad for reliable mobile control */
+  .dpad {
+    display: grid;
+    grid-template-columns: 56px 56px 56px;
+    grid-template-rows: 56px 56px 56px;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-top: 4px;
+  }
+
+  .dpad button {
+    grid-column: auto;
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    background: rgba(0,255,136,0.12);
+    border: 2px solid var(--accent);
+    color: var(--accent);
+    font-size: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .dpad button:active {
+    background: rgba(0,255,136,0.35);
+    transform: scale(0.95);
+  }
+
+  .dpad .up    { grid-column: 2; grid-row: 1; }
+  .dpad .left  { grid-column: 1; grid-row: 2; }
+  .dpad .pause { grid-column: 2; grid-row: 2; font-size: 16px; }
+  .dpad .right { grid-column: 3; grid-row: 2; }
+  .dpad .down  { grid-column: 2; grid-row: 3; }
+
+  .overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0,0,0,0.92);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    text-align: center;
+    padding: 16px;
+  }
+
+  .overlay h2 { margin-bottom: 4px; }
+  .overlay p { margin: 4px 0 16px; opacity: 0.85; }
+
+  button.primary {
+    padding: 14px 32px;
+    background: var(--accent);
+    border: none;
+    border-radius: 10px;
+    font-weight: bold;
+    font-size: 16px;
+    color: #000;
+    touch-action: manipulation;
+  }
+
+  /* Use available height on short screens / landscape */
+  @media (max-height: 600px) {
+    .stage { width: min(70vh, 92vw, 480px); }
+    .dpad button { width: 46px; height: 46px; }
+    .dpad { grid-template-columns: 46px 46px 46px; grid-template-rows: 46px 46px 46px; }
+    h1 { font-size: 15px; margin: 2px; }
+  }
+</style>
+</head>
+
+<body>
+
+<h1>🐍 Snake Game</h1>
+<div class="watermark">meruin</div>
+
+<div class="stage">
+  <canvas id="game"></canvas>
+</div>
+
+<div class="score">Score: <span id="score">0</span></div>
+
+<div class="dpad" id="dpad">
+  <button class="up" data-dir="UP" aria-label="Up">▲</button>
+  <button class="left" data-dir="LEFT" aria-label="Left">◀</button>
+  <button class="pause" id="pauseBtn" aria-label="Pause">⏸</button>
+  <button class="right" data-dir="RIGHT" aria-label="Right">▶</button>
+  <button class="down" data-dir="DOWN" aria-label="Down">▼</button>
+</div>
+
+<div class="overlay" id="gameOver">
+  <h2>Game Over</h2>
+  <p id="finalScore"></p>
+  <button class="primary" id="retryBtn">Try Again</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+// Logical grid is fixed regardless of physical screen size,
+// so gameplay feels identical on every device.
+const GRID = 20;
+let cell = 20; // recalculated on resize
+
+let snake, direction, pendingDirection, food, score, paused = false;
+
+// ⚡ SPEED CONTROL
+let baseSpeed = 200;     // slow start (higher = slower)
+let speed = baseSpeed;
+let loop;
+
+function resizeCanvas() {
+  const dpr = Math.max(window.devicePixelRatio || 1, 1);
+  const size = canvas.clientWidth; // CSS size set by .stage / aspect-ratio
+  canvas.width = Math.round(size * dpr);
+  canvas.height = Math.round(size * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cell = size / GRID;
+  draw(); // redraw immediately at new resolution
+}
+
+function init() {
+  snake = [{ x: 10, y: 10 }];
+  direction = "RIGHT";
+  pendingDirection = "RIGHT";
+  food = spawnFood();
+  score = 0;
+  paused = false;
+
+  speed = baseSpeed;
+
+  document.getElementById("score").textContent = score;
+  document.getElementById("gameOver").style.display = "none";
+  document.getElementById("pauseBtn").textContent = "⏸";
+
+  clearInterval(loop);
+  loop = setInterval(update, speed);
+  draw();
+}
+
+function spawnFood() {
+  let pos;
+  do {
+    pos = {
+      x: Math.floor(Math.random() * GRID),
+      y: Math.floor(Math.random() * GRID),
+    };
+  } while (snake && snake.some(s => s.x === pos.x && s.y === pos.y));
+  return pos;
+}
+
+function setDirection(dir) {
+  if (dir === "UP" && direction !== "DOWN") pendingDirection = "UP";
+  if (dir === "DOWN" && direction !== "UP") pendingDirection = "DOWN";
+  if (dir === "LEFT" && direction !== "RIGHT") pendingDirection = "LEFT";
+  if (dir === "RIGHT" && direction !== "LEFT") pendingDirection = "RIGHT";
+}
+
+// keyboard
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowUp") setDirection("UP");
+  if (e.key === "ArrowDown") setDirection("DOWN");
+  if (e.key === "ArrowLeft") setDirection("LEFT");
+  if (e.key === "ArrowRight") setDirection("RIGHT");
+  if (e.key === " ") togglePause();
+});
+
+// On-screen D-pad
+document.getElementById("dpad").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-dir]");
+  if (btn) setDirection(btn.dataset.dir);
+});
+
+document.getElementById("pauseBtn").addEventListener("click", togglePause);
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById("pauseBtn").textContent = paused ? "▶" : "⏸";
+}
+
+// touch swipe directly on the canvas, with a minimum distance
+// so taps don't get misread as swipes
+let startX = 0, startY = 0;
+const SWIPE_THRESHOLD = 24;
+
+canvas.addEventListener("touchstart", e => {
+  startX = e.touches[0].clientX;
+  startY = e.touches[0].clientY;
+}, { passive: true });
+
+canvas.addEventListener("touchend", e => {
+  let dx = e.changedTouches[0].clientX - startX;
+  let dy = e.changedTouches[0].clientY - startY;
+
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_THRESHOLD) return;
+
+  if (Math.abs(dx) > Math.abs(dy)) {
+    setDirection(dx > 0 ? "RIGHT" : "LEFT");
+  } else {
+    setDirection(dy > 0 ? "DOWN" : "UP");
+  }
+}, { passive: true });
+
+function update() {
+  if (paused) return;
+  direction = pendingDirection;
+
+  let head = { ...snake[0] };
+
+  if (direction === "UP") head.y -= 1;
+  if (direction === "DOWN") head.y += 1;
+  if (direction === "LEFT") head.x -= 1;
+  if (direction === "RIGHT") head.x += 1;
+
+  if (
+    head.x < 0 || head.y < 0 ||
+    head.x >= GRID || head.y >= GRID ||
+    snake.some(s => s.x === head.x && s.y === head.y)
+  ) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift(head);
+
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    document.getElementById("score").textContent = score;
+    food = spawnFood();
+
+    // ⚡ SPEED INCREASE LOGIC
+    if (speed > 60) speed -= 10; // faster each food (limit minimum speed)
+
+    clearInterval(loop);
+    loop = setInterval(update, speed);
+  } else {
+    snake.pop();
+  }
+
+  draw();
+}
+
+function draw() {
+  if (!snake) return; // not started yet (e.g. initial resize before init())
+
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, GRID * cell, GRID * cell);
+
+  for (let i = 0; i < snake.length; i++) {
+    ctx.fillStyle = i === 0 ? "#00ff88" : "#00cc66";
+    ctx.fillRect(snake[i].x * cell, snake[i].y * cell, cell - 1, cell - 1);
+  }
+
+  ctx.fillStyle = "red";
+  ctx.fillRect(food.x * cell, food.y * cell, cell - 1, cell - 1);
+}
+
+function gameOver() {
+  clearInterval(loop);
+  document.getElementById("finalScore").innerText = "Score: " + score;
+  document.getElementById("gameOver").style.display = "flex";
+}
+
+document.getElementById("retryBtn").addEventListener("click", init);
+
+// Pause automatically when the tab/app goes to the background,
+// so the snake doesn't crash into a wall while you're away.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) paused = true;
+});
+
+window.addEventListener("resize", resizeCanvas);
+window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 200));
+
+resizeCanvas();
+init();
+</script>
+
+</body>
+</html>
